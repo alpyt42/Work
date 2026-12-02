@@ -63,6 +63,13 @@ class SessionStartTest(unittest.TestCase):
             git(repo, "branch", "-q", f"--set-upstream-to=origin/{branch}")
 
     def tearDown(self) -> None:
+        # On Windows, a stub process that outlived the hook may hold the folder for a moment after it is done.
+        for _ in range(20):
+            try:
+                self._tmp.cleanup()
+                return
+            except PermissionError:
+                time.sleep(0.25)
         self._tmp.cleanup()
 
     def run_hook(self, stdin: str = "{}", root: Path | None = None, path: str | None = None,
@@ -74,7 +81,8 @@ class SessionStartTest(unittest.TestCase):
         env.update(extra_env or {})
         if path is not None:
             env["PATH"] = path
-        result = subprocess.run([sys.executable, str(HOOK)], input=stdin, capture_output=True, text=True, env=env, timeout=30)
+        result = subprocess.run([sys.executable, str(HOOK)], input=stdin, capture_output=True, text=True, encoding="utf-8",
+                                env=env, timeout=30)  # the hook writes UTF-8 (utf8_stdio), not the Windows code page
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("Traceback", result.stderr + result.stdout)
         state, _, setup = result.stdout.partition("\nSetup")
@@ -213,12 +221,18 @@ class SessionStartTest(unittest.TestCase):
         self.assertNotIn("Session context", self.run_hook().stdout)
 
     def test_slow_brain_state_is_dropped_within_the_budget(self) -> None:
-        self.write_brain_state("time.sleep(6)")
+        done = self.work.parent / "brain-state-done"
+        self.write_brain_state(f"time.sleep(4)\nopen({str(done)!r}, 'w').close()")
         started = time.monotonic()
         out = self.run_hook(extra_env={"WORK_PROJECT": "ops"}).stdout
         self.assertLess(time.monotonic() - started, 4.5)
         self.assertNotIn("Session context", out)
         self.assertIn("default brain brain-acme", out)
+        # The stub outlives the hook (timed out, not killed with its parent); on Windows its working folder cannot be
+        # removed while it runs, so let it finish before tearDown.
+        deadline = time.monotonic() + 15
+        while not done.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
 
 
 if __name__ == "__main__":
