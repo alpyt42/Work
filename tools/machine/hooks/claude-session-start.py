@@ -15,6 +15,10 @@ Then, when `tools/machine/setup.py` reports missing settings or owner actions, i
 instruction to ask the user for each missing setting before any other work, and the owner actions on one
 line (under ~500 words). It runs in a thread, alongside the Git calls, and is dropped when it fails or is
 still running 1.2 s after the hook started; nothing is printed about setup when everything is done.
+Between the two, a "Session context" block when the session is tied to a brain project, by `WORK_PROJECT` or by
+the name of its sidebar section in the Claude desktop app (`session_project.py`, next to this hook): the project
+and its brief, or the candidate projects. Computed in a thread too, dropped when it fails or is still running 3 s
+after the hook started.
 The hook JSON on stdin is ignored. Any error is swallowed: the hook always exits 0 and never prints a
 traceback, so it cannot disturb the session.
 """
@@ -32,6 +36,7 @@ from pathlib import Path
 GIT_TIMEOUT = 2
 MAX_WORDS = 150
 SETUP_BUDGET = 1.2  # seconds after the hook starts; a setup check still running then is dropped
+PROJECT_BUDGET = 3.0  # same for the session project block (two `uv run` calls of brain-state.py)
 
 
 def git(repo: Path, *args: str) -> str | None:
@@ -90,6 +95,31 @@ def start_setup(root: Path) -> tuple[threading.Thread, list[str]]:
     return thread, out
 
 
+def start_project(root: Path) -> tuple[threading.Thread, list[str]]:
+    """Compute session_project.block() (the project the session is about) in a daemon thread; the text lands in the list."""
+    out: list[str] = []
+
+    def run() -> None:
+        try:
+            module = load_module("work_session_project", Path(__file__).resolve().parent / "session_project.py")
+            out.append(str(module.block(os.environ, root)))
+        except BaseException:  # any failure: no project block
+            out.clear()
+
+    thread = threading.Thread(target=run, name="project", daemon=True)
+    thread.start()
+    return thread, out
+
+
+def collect(task: tuple[threading.Thread, list[str]] | None, start: float, budget: float) -> str:
+    """The text of a thread started by `start_*`, or "" when it failed or is still running `budget` s after `start`."""
+    if task is None:
+        return ""
+    thread, out = task
+    thread.join(max(0.0, start + budget - time.monotonic()))
+    return out[0].strip() if not thread.is_alive() and out else ""
+
+
 def build(root: Path, wc) -> str:
     lines: list[str] = []
     brains: list[Path] = []
@@ -128,18 +158,14 @@ def main() -> int:
             wc.utf8_stdio()  # Claude Code reads this output as UTF-8
         except Exception:
             wc = None
+        project = start_project(root)
         setup = start_setup(root) if wc is not None else None
         text = build(root, wc)
         words = text.split()
         if len(words) > MAX_WORDS:
             text = " ".join(words[:MAX_WORDS])
-        block = ""
-        if setup is not None:
-            thread, out = setup
-            thread.join(max(0.0, start + SETUP_BUDGET - time.monotonic()))
-            if not thread.is_alive() and out:
-                block = out[0].strip()
-        print(f"{text}\n{block}" if block else text)
+        parts = [text, collect(project, start, PROJECT_BUDGET), collect(setup, start, SETUP_BUDGET)]
+        print("\n".join(part for part in parts if part))
     except Exception:
         pass
     return 0
