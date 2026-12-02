@@ -7,6 +7,8 @@ Fictitious names only in tests and fixtures (`acme`, `globex`, `initech`, `brain
 - `test_check_links.py` — brain link check (including links to another brain and the ignored templates of `skills/<name>/assets/`) and `check-links.sh` on several brains.
 - `test_gitignore.py` — ignore rules of the root: hidden local files of `tools/` and the `priorities/` exports are never tracked.
 - `test_claude_bash_guard.py` — the Claude Code hook: direct `python` refused, nothing deleted or moved out of `artifacts/` (except into `artifacts/archive/`), no Git hook bypass.
+- `test_claude_session_start.py` — the SessionStart hook run for real on a temporary Work: short state, local Git only, setup block and session context block after it, both dropped when failing or too slow, never fails.
+- `test_session_project.py` — `session_project.py`: slugs, sidebar section read from a fake desktop prefs file, `WORK_PROJECT` precedence, matching of a name to a project, client or brain on a fake map, and the `Session context` text.
 - `test_preflight_push.py` — checks before a push (identity origin, `GIT_SSH*`, `brain.json` boundary, SSH account with a stub, fast-forward) and the `pre-push` hook through real pushes to a local bare remote.
 - `test_client_repos.py` — catalog and cloning of client repositories.
 - `test_brain_state.py` — list of the brains (scope, description), merge of the states across brains, and `map` (projects, pages, registers, counts, archived, JSON keys).
